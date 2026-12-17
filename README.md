@@ -1,4 +1,4 @@
-# TeamClock
+# Ticks
 
 A small macOS menu bar app that shows the current time for you and your coworkers.
 
@@ -13,7 +13,7 @@ Requires macOS 14+ and the Xcode Command Line Tools (full Xcode not needed).
 
 ```sh
 ./build.sh
-open TeamClock.app
+open Ticks.app
 ```
 
-Drag `TeamClock.app` into `/Applications` and add it under System Settings → General → Login Items to start it automatically.
+Drag `Ticks.app` into `/Applications` and add it under System Settings → General → Login Items to start it automatically.

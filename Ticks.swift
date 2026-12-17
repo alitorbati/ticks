@@ -494,7 +494,7 @@ struct CityPicker: View {
 }
 
 @main
-struct TeamClockApp: App {
+struct TicksApp: App {
     @StateObject private var store = Store()
     @StateObject private var ui = UIState()
     var body: some Scene {
