@@ -1,0 +1,508 @@
+import SwiftUI
+import MapKit
+
+struct Coworker: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var name: String
+    var timeZoneID: String
+    var place: String? = nil
+    var timeZone: TimeZone { TimeZone(identifier: timeZoneID) ?? .current }
+}
+
+/// View state kept outside the view (the CLT toolchain lacks the @State macro plugin).
+@MainActor
+final class UIState: ObservableObject {
+    @Published var adding = false
+    @Published var newName = ""
+    @Published var editing = false
+    @Published var previewOffset: TimeInterval = 0
+    @Published var dragging = false
+    @Published var picked: PickedPlace? = nil
+    let search = CitySearch()
+
+    func reset() { adding = false; newName = ""; picked = nil; search.query = "" }
+}
+
+struct PickedPlace: Equatable {
+    var label: String
+    var timeZoneID: String
+}
+
+/// City autocomplete via MapKit, plus offline matching on time zone identifiers.
+final class CitySearch: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+    struct Suggestion: Identifiable, Hashable {
+        let id = UUID()
+        let title: String
+        let subtitle: String
+        let completion: MKLocalSearchCompletion?
+        let timeZoneID: String?
+    }
+
+    @Published var query = "" { didSet { update() } }
+    @Published var suggestions: [Suggestion] = []
+    @Published var resolving = false
+    @Published var error: String? = nil
+    private let completer = MKLocalSearchCompleter()
+    private var remote: [Suggestion] = []
+
+    override init() {
+        super.init()
+        completer.delegate = self
+        completer.resultTypes = .address
+    }
+
+    private func update() {
+        error = nil
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty {
+            remote = []; suggestions = []
+            completer.cancel()
+            return
+        }
+        completer.queryFragment = q
+        publish()
+    }
+
+    private var local: [Suggestion] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard q.count >= 2 else { return [] }
+        let q2 = q.replacingOccurrences(of: " ", with: "_")
+        var ids = TimeZone.knownTimeZoneIdentifiers.filter { $0.lowercased().contains(q2) }
+        if ["utc", "gmt"].contains(q) { ids.insert("UTC", at: 0) }
+        return ids.prefix(3).map {
+            Suggestion(title: $0.split(separator: "/").last.map { String($0).replacingOccurrences(of: "_", with: " ") } ?? $0,
+                       subtitle: "Time zone · \($0)", completion: nil, timeZoneID: $0)
+        }
+    }
+
+    private func publish() {
+        suggestions = Array(remote.prefix(6)) + local.filter { l in !remote.contains { $0.title == l.title } }
+    }
+
+    func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        remote = completer.results.map {
+            Suggestion(title: $0.title, subtitle: $0.subtitle, completion: $0, timeZoneID: nil)
+        }
+        publish()
+    }
+
+    func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        remote = []
+        publish()
+    }
+
+    /// Looks up the time zone for a suggestion.
+    func resolve(_ s: Suggestion, done: @escaping (PickedPlace?) -> Void) {
+        let label = s.subtitle.isEmpty || s.timeZoneID != nil ? s.title : "\(s.title), \(s.subtitle)"
+        if let id = s.timeZoneID { return done(PickedPlace(label: s.title, timeZoneID: id)) }
+        guard let c = s.completion else { return done(nil) }
+        resolving = true
+        MKLocalSearch(request: MKLocalSearch.Request(completion: c)).start { [weak self] resp, _ in
+            DispatchQueue.main.async {
+                self?.resolving = false
+                if let tz = resp?.mapItems.first(where: { $0.timeZone != nil })?.timeZone {
+                    done(PickedPlace(label: label, timeZoneID: tz.identifier))
+                } else {
+                    self?.error = "Couldn't find a time zone for that place."
+                    done(nil)
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+final class Store: ObservableObject {
+    @Published var coworkers: [Coworker] = [] { didSet { save() } }
+    /// false: the strip is centered on now. true: the strip shows my full day, midnight to midnight.
+    @Published var fullDay = UserDefaults.standard.bool(forKey: "fullDay") {
+        didSet { UserDefaults.standard.set(fullDay, forKey: "fullDay") }
+    }
+    @Published var now = Date()
+    private let key = "coworkers"
+    private var timer: Timer?
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: key),
+           let list = try? JSONDecoder().decode([Coworker].self, from: data) {
+            coworkers = list
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.now = Date() }
+        }
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(coworkers) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    /// Coworkers grouped by time zone, sorted by UTC offset.
+    var sorted: [Coworker] {
+        coworkers.sorted {
+            let a = $0.timeZone.secondsFromGMT(for: now), b = $1.timeZone.secondsFromGMT(for: now)
+            return a == b ? $0.name < $1.name : a < b
+        }
+    }
+}
+
+func timeString(_ date: Date, _ tz: TimeZone) -> String {
+    let f = DateFormatter()
+    f.timeZone = tz
+    f.dateFormat = "h:mm a"
+    return f.string(from: date)
+}
+
+func offsetString(_ date: Date, _ tz: TimeZone) -> String {
+    let diff = tz.secondsFromGMT(for: date) - TimeZone.current.secondsFromGMT(for: date)
+    if diff == 0 { return "same time" }
+    let h = Double(diff) / 3600
+    let s = h == h.rounded() ? String(Int(h)) : String(format: "%.1f", h)
+    return (diff > 0 ? "+" : "") + s + "h"
+}
+
+func dayLabel(_ date: Date, _ tz: TimeZone) -> String? {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = tz
+    var local = Calendar(identifier: .gregorian)
+    local.timeZone = .current
+    let theirs = cal.dateComponents([.year, .month, .day], from: date)
+    let mine = local.dateComponents([.year, .month, .day], from: date)
+    guard let t = cal.date(from: theirs), let m = cal.date(from: mine) else { return nil }
+    let d = cal.dateComponents([.day], from: m, to: t).day ?? 0
+    return d > 0 ? "tomorrow" : d < 0 ? "yesterday" : nil
+}
+
+// MARK: - Hour grid
+
+/// Each slot is half an hour. Centered mode shows 49 slots, so the current one sits exactly
+/// in the middle (`nowIndex`) with 12 hours on each side; full-day mode shows 48 (midnight to midnight).
+let centeredSlotCount = 49
+let fullDaySlotCount = 48
+let slotSeconds: TimeInterval = 1800
+let nowIndex = 24
+let barWidth: CGFloat = 4
+let barGap: CGFloat = 2
+/// The strip's canvas extends this far past each end so the handle isn't clipped at the edges.
+let handleInset: CGFloat = 5
+/// The bars set the panel's width; everything else fits inside it.
+let stripWidth = CGFloat(centeredSlotCount) * (barWidth + barGap) - barGap
+
+enum HourKind { case work, shoulder, weekend, night }
+
+func hourInfo(_ date: Date, _ tz: TimeZone) -> (hour: Int, kind: HourKind) {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = tz
+    let hour = cal.component(.hour, from: date)
+    let weekday = cal.component(.weekday, from: date)
+    let weekend = weekday == 1 || weekday == 7
+    switch hour {
+    case 9..<18: return (hour, weekend ? .weekend : .work)
+    case 7..<9, 18..<22: return (hour, weekend ? .night : .shoulder)
+    default: return (hour, .night)
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var ui: UIState
+    var adding: Bool { get { ui.adding } nonmutating set { ui.adding = newValue } }
+    var newName: String { get { ui.newName } nonmutating set { ui.newName = newValue } }
+    var editing: Bool { get { ui.editing } nonmutating set { ui.editing = newValue } }
+
+    /// Start of the current half hour: bar `nowIndex` begins here.
+    var baseSlot: Date {
+        Date(timeIntervalSinceReferenceDate:
+            (store.now.timeIntervalSinceReferenceDate / slotSeconds).rounded(.down) * slotSeconds)
+    }
+    var windowStart: Date {
+        if store.fullDay {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = .current
+            return cal.startOfDay(for: store.now)
+        }
+        return baseSlot.addingTimeInterval(Double(-nowIndex) * slotSeconds)
+    }
+    var slotCount: Int { store.fullDay ? fullDaySlotCount : centeredSlotCount }
+    /// Width of one slot (mark plus gap); the strip width stays fixed in both modes.
+    var colWidth: CGFloat { (stripWidth + barGap) / CGFloat(slotCount) }
+    /// The bar holding the current time.
+    var currentIndex: Int {
+        min(slotCount - 1, max(0, Int(floor(store.now.timeIntervalSince(windowStart) / slotSeconds))))
+    }
+    /// The time being shown: now, or the dragged-to time.
+    var shownTime: Date { store.now.addingTimeInterval(ui.previewOffset) }
+    var highlightIndex: Int {
+        min(slotCount - 1, max(0, Int(floor(shownTime.timeIntervalSince(windowStart) / slotSeconds))))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Viewing: city and offset/zone. Dragging: city, day and time (and for Me, the shift instead of the zone).
+            row(name: "Me",
+                place: nil,
+                tz: .current,
+                detail: previewing ? shiftLabel : (TimeZone.current.abbreviation(for: shownTime) ?? ""),
+                onDelete: nil)
+
+            ForEach(store.sorted) { c in
+                let day = dayLabel(shownTime, c.timeZone)
+                row(name: c.name,
+                    place: shortPlace(c),
+                    tz: c.timeZone,
+                    detail: previewing ? (day ?? "")
+                        : [day, offsetString(shownTime, c.timeZone)].compactMap { $0 }.joined(separator: " · "),
+                    onDelete: { store.coworkers.removeAll { $0.id == c.id } })
+                    .help(c.place ?? c.timeZoneID)
+            }
+
+            if store.coworkers.isEmpty && !adding {
+                Text("No coworkers yet. Click + to add one.")
+                    .foregroundStyle(.secondary)
+            }
+
+            if adding {
+                Divider()
+                TextField("Name", text: $ui.newName)
+                if let p = ui.picked {
+                    HStack {
+                        Image(systemName: "mappin.and.ellipse").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(p.label).lineLimit(1)
+                            Text("\(p.timeZoneID.replacingOccurrences(of: "_", with: " ")) · \(timeString(store.now, TimeZone(identifier: p.timeZoneID) ?? .current))")
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Change") { ui.picked = nil }.buttonStyle(.borderless)
+                    }
+                } else {
+                    CityPicker(search: ui.search) { ui.picked = $0 }
+                }
+                HStack {
+                    Button("Cancel") { ui.reset() }
+                    Spacer()
+                    Button("Add") {
+                        guard let p = ui.picked else { return }
+                        let name = newName.trimmingCharacters(in: .whitespaces)
+                        store.coworkers.append(Coworker(name: name, timeZoneID: p.timeZoneID, place: p.label))
+                        ui.reset()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty || ui.picked == nil)
+                }
+            }
+
+            Divider()
+            HStack {
+                Button { ui.reset(); adding = true; editing = false } label: { Image(systemName: "plus") }
+                    .help("Add coworker")
+                Button(editing ? "Done" : "Edit") { editing.toggle() }
+                    .disabled(store.coworkers.isEmpty)
+                Button { store.fullDay.toggle() } label: {
+                    Image(systemName: store.fullDay ? "smallcircle.filled.circle" : "inset.filled.circle")
+                }
+                .help(store.fullDay ? "Showing midnight to midnight. Click to center on now."
+                                    : "Centered on now. Click to show midnight to midnight.")
+                Spacer()
+                Button("Quit") { NSApp.terminate(nil) }
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(14)
+        .frame(width: stripWidth + 28)
+        .font(.system(size: 12))
+    }
+
+    var previewing: Bool { ui.dragging || ui.previewOffset != 0 }
+
+    /// How far the dragged time is from now, e.g. "+4h 30m".
+    var shiftLabel: String {
+        let mins = Int((shownTime.timeIntervalSince(store.now) / 60).rounded())
+        if mins == 0 { return "now" }
+        let sign = mins < 0 ? "−" : "+"
+        let h = abs(mins) / 60, m = abs(mins) % 60
+        return sign + (m == 0 ? "\(h)h" : h == 0 ? "\(m)m" : "\(h)h \(m)m")
+    }
+
+    /// The city alone, e.g. "Bengaluru" from "Bengaluru, India".
+    func shortPlace(_ c: Coworker) -> String {
+        if let p = c.place, let city = p.split(separator: ",").first { return String(city) }
+        return c.timeZoneID.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? c.timeZoneID
+    }
+}
+
+extension ContentView {
+    @ViewBuilder
+    func row(name: String, place: String?, tz: TimeZone, detail: String,
+             onDelete: (() -> Void)?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            // One font size throughout; hierarchy comes from color and grouping.
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(name).lineLimit(1)
+                if let place {
+                    Text(place).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail)
+                        .layoutPriority(-1)
+                }
+                Spacer(minLength: 10)
+                Text(detail)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                // Digits roll up or down like a dial as the time changes.
+                Text(timeString(shownTime, tz))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .contentTransition(.numericText(value: shownTime.timeIntervalSinceReferenceDate))
+                    .animation(.snappy(duration: 0.25), value: shownTime)
+                if editing {
+                    Button { onDelete?() } label: {
+                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(onDelete == nil ? 0 : 1)
+                    .disabled(onDelete == nil)
+                }
+            }
+            hourStrip(tz)
+        }
+    }
+
+    /// The day/night kind of each half-hour bar, and whether it starts on the hour, in `tz`.
+    func slots(_ tz: TimeZone) -> [(kind: HourKind, onHour: Bool)] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        return (0..<slotCount).map { i in
+            let t = windowStart.addingTimeInterval(Double(i) * slotSeconds)
+            return (hourInfo(t, tz).kind, cal.component(.minute, from: t) == 0)
+        }
+    }
+
+    var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { g in
+                ui.dragging = true
+                // Show the start of the bar under the pointer (:00 or :30);
+                // the current bar shows the actual time.
+                let slot = Int(floor((g.location.x - handleInset + barGap / 2) / colWidth))
+                let i = min(slotCount - 1, max(0, slot))
+                ui.previewOffset = i == currentIndex ? 0
+                    : windowStart.addingTimeInterval(Double(i) * slotSeconds).timeIntervalSince(store.now)
+            }
+            .onEnded { _ in
+                ui.dragging = false
+                ui.previewOffset = 0
+            }
+    }
+
+    func hourStrip(_ tz: TimeZone) -> some View {
+        StripView(slots: slots(tz), highlight: highlightIndex, cw: colWidth)
+            .frame(width: stripWidth + 2 * handleInset, height: 16)
+            .padding(.horizontal, -handleInset)
+            .contentShape(Rectangle())
+            .gesture(dragGesture)
+    }
+}
+
+
+/// A thin line in the text color whose pattern shows the time of day:
+/// solid for working hours, dashes for mornings/evenings (and weekend daytime), dots for night.
+struct StripView: View {
+    let slots: [(kind: HourKind, onHour: Bool)]
+    let highlight: Int
+    /// Width of one slot, mark plus gap.
+    let cw: CGFloat
+
+    var body: some View {
+        Canvas { ctx, size in
+            var ctx = ctx
+            ctx.translateBy(x: handleInset, y: 0)
+            let h = size.height, w = size.width - 2 * handleInset, barWidth = cw - barGap
+            let lineH: CGFloat = 2, y = (h - lineH) / 2
+            func x(_ i: Int) -> CGFloat { CGFloat(i) * cw }
+            // Slot i covers [left(i), left(i + 1)), clamped to the strip.
+            func left(_ i: Int) -> CGFloat { min(w, max(0, x(i) - barGap / 2)) }
+
+            var i = 0
+            while i < slots.count {
+                let kind = slots[i].kind
+                switch kind {
+                case .work:
+                    // Solid: one continuous rounded segment per run of working slots.
+                    var j = i
+                    while j < slots.count && slots[j].kind == .work { j += 1 }
+                    ctx.fill(Path(roundedRect: CGRect(x: left(i) + 0.5, y: y, width: left(j) - left(i) - 1, height: lineH),
+                                  cornerRadius: lineH / 2), with: .foreground)
+                    i = j
+                    continue
+                case .shoulder, .weekend:
+                    // Dash: one per slot.
+                    ctx.fill(Path(roundedRect: CGRect(x: x(i), y: y, width: barWidth, height: lineH),
+                                  cornerRadius: 0.5), with: .foreground)
+                case .night:
+                    // Dot: one per slot.
+                    ctx.fill(Path(ellipseIn: CGRect(x: x(i) + (barWidth - lineH) / 2, y: y, width: lineH, height: lineH)),
+                             with: .foreground)
+                }
+                i += 1
+            }
+
+            // Handle: a dot in the same color as the line.
+            let cx = x(highlight) + barWidth / 2, d: CGFloat = 9
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - d / 2, y: (h - d) / 2, width: d, height: d)), with: .foreground)
+        }
+    }
+}
+
+struct CityPicker: View {
+    @ObservedObject var search: CitySearch
+    var onPick: (PickedPlace) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search any city", text: $search.query)
+                    .textFieldStyle(.plain)
+                if search.resolving { ProgressView().controlSize(.small) }
+            }
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+
+            ForEach(search.suggestions) { s in
+                Button {
+                    search.resolve(s) { if let p = $0 { onPick(p) } }
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(s.title).lineLimit(1)
+                        if !s.subtitle.isEmpty {
+                            Text(s.subtitle).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+            }
+            if let e = search.error {
+                Text(e).foregroundStyle(.red)
+            }
+        }
+    }
+}
+
+@main
+struct TeamClockApp: App {
+    @StateObject private var store = Store()
+    @StateObject private var ui = UIState()
+    var body: some Scene {
+        MenuBarExtra {
+            ContentView().environmentObject(store).environmentObject(ui)
+        } label: {
+            Image(systemName: "globe")
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
