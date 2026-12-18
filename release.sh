@@ -32,6 +32,9 @@ xcrun stapler staple Ticks.app
 rm $ZIP && ditto -c -k --keepParent Ticks.app $ZIP
 spctl --assess --type execute --verbose Ticks.app
 
+# Same file under a fixed name, so the website can link to .../releases/latest/download/Ticks.zip
+cp $ZIP dist/Ticks.zip
+
 SHA=$(shasum -a 256 $ZIP | cut -d' ' -f1)
 mkdir -p $TAP_DIR/Casks
 sed -e "s/__VERSION__/$VERSION/" -e "s/__SHA256__/$SHA/" packaging/ticks.rb > $TAP_DIR/Casks/ticks.rb
@@ -42,5 +45,5 @@ echo "Cask updated:  $TAP_DIR/Casks/ticks.rb"
 echo
 echo "To publish:"
 echo "  git tag v$VERSION && git push origin v$VERSION"
-echo "  gh release create v$VERSION $ZIP --title \"Ticks $VERSION\" --generate-notes"
+echo "  gh release create v$VERSION $ZIP dist/Ticks.zip --title \"Ticks $VERSION\" --generate-notes"
 echo "  (cd $TAP_DIR && git add -A && git commit -m \"ticks $VERSION\" && git push)"

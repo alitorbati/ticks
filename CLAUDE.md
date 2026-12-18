@@ -23,11 +23,11 @@ Stored in `UserDefaults` under bundle ID `com.alitorbati.ticks`: `coworkers` (JS
 ## Releasing an update
 
 1. Bump the version in `VERSION`.
-2. Run `./release.sh`. It builds, signs with the Developer ID, notarizes with Apple (waits a few minutes), staples, zips to `dist/Ticks-<version>.zip`, and writes the Homebrew cask to `../homebrew-tap/Casks/ticks.rb`. It publishes nothing.
+2. Run `./release.sh`. It builds, signs with the Developer ID, notarizes with Apple (waits a few minutes), staples, zips to `dist/Ticks-<version>.zip` (plus a `dist/Ticks.zip` copy, which the website's download button links to via `/releases/latest/download/Ticks.zip`), and writes the Homebrew cask to `../homebrew-tap/Casks/ticks.rb`. It publishes nothing.
 3. Run the publish commands it prints:
    ```sh
    git tag v<version> && git push origin v<version>
-   gh release create v<version> dist/Ticks-<version>.zip --title "Ticks <version>" --generate-notes
+   gh release create v<version> dist/Ticks-<version>.zip dist/Ticks.zip --title "Ticks <version>" --generate-notes
    (cd ../homebrew-tap && git add -A && git commit -m "ticks <version>" && git push)
    ```
 4. Check: `brew update && brew upgrade --cask ticks`, then `spctl -a -vv -t execute /Applications/Ticks.app` should say `source=Notarized Developer ID`.
@@ -43,3 +43,11 @@ Publishing is public and outward-facing: confirm with the user before step 3.
 
 - App: https://github.com/alitorbati/ticks (public), local at `~/Code/ticks`
 - Homebrew tap: https://github.com/alitorbati/homebrew-tap (public), local at `~/Code/homebrew-tap`. Users install with `brew install --cask alitorbati/tap/ticks`.
+
+## Website
+
+A static marketing site in `website/` (plain HTML and CSS, no build step), published to https://alitorbati.github.io/ticks by `.github/workflows/website.yml` on every push to `main` that touches `website/`.
+
+- Style matches the app: one font size, monochrome, light/dark always follows the system (`prefers-color-scheme`; no manual toggle).
+- Screenshots in `website/images/` are rendered from the real app views, in light and dark, at a fixed time (10:30 AM in Los Angeles) with made-up coworkers. After UI changes, regenerate them with `tools/make-screenshots.sh`.
+- Preview locally: `python3 -m http.server 8000 -d website`, then open http://localhost:8000.

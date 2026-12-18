@@ -278,9 +278,9 @@ enum StripMode: String, CaseIterable {
 
     var name: String {
         switch self {
-        case .centered: return "Center on now"
-        case .myDay: return "Align on my day"
-        case .localDay: return "Align all days"
+        case .centered: return "My now"
+        case .myDay: return "My day"
+        case .localDay: return "All days"
         }
     }
 }
