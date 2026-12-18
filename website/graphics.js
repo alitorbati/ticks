@@ -56,8 +56,9 @@ function label(svg, x, y, text, anchor = 'start') {
   return t;
 }
 
-// Example team: me now at 10:30, Tom 8 hours ahead, Kenji 17 hours ahead.
-const NOW = 10.5;
+// Example team: me now at 3 PM, Tom 8 hours ahead, Kenji 17 hours ahead. 3 PM puts
+// my dot well right of center in "My day", so it reads clearly against "My now".
+const NOW = 15;
 const TEAM = [0, 8, 17];
 
 // 1. Legend: what each pattern means.
@@ -65,7 +66,7 @@ const TEAM = [0, 8, 17];
   const svg = document.getElementById('g-legend');
   const rows = [['work', 'Working hours'], ['shoulder', 'Mornings and evenings'], ['night', 'Night']];
   rows.forEach(([k, text], r) => {
-    const y = 10 + r * 26;
+    const y = 13 + r * 26;
     const g = el('g', { class: 'line' }, svg);
     for (let i = 0; i < 12; i++) {
       const x = i * CW;
@@ -73,7 +74,7 @@ const TEAM = [0, 8, 17];
       else if (k === 'shoulder') el('line', { x1: x, y1: y, x2: x + CW - 2, y2: y, class: 'dash' }, g);
       else el('circle', { cx: x + (CW - 2) / 2, cy: y, r: 1 }, g);
     }
-    label(svg, 12 * CW + 16, y + 5, text);
+    label(svg, 12 * CW + 16, y + 4.5, text);
   });
 })();
 
@@ -83,7 +84,7 @@ function team(svg, layout, shift = 0) {
   svg.replaceChildren();
   const pos = h => ((h % 24) + 24) % 24 / 24 * W;   // x for an hour along a midnight-to-midnight line
   TEAM.forEach((o, r) => {
-    const y = 12 + r * 30;
+    const y = 13 + r * 30;
     let start, x;
     if (layout === 'centered') { start = NOW + o - 12; x = W / 2 + shift / 24 * W; }
     if (layout === 'myDay')    { start = o;            x = pos(NOW + shift); }
