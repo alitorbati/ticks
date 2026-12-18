@@ -1,5 +1,5 @@
-// Renders product screenshots of the real Ticks views, in light and dark mode,
-// into website/images. Run tools/make-screenshots.sh (it compiles this with Ticks.swift).
+// Renders product screenshots of the real Parallel views, in light and dark mode,
+// into website/images. Run tools/make-screenshots.sh (it compiles this with Parallel.swift).
 import SwiftUI
 
 @main
@@ -19,11 +19,11 @@ struct Screenshots {
         let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "."
         let store = Store()
         let ui = UIState()
-        store.coworkers = [
-            Coworker(name: "Maya", timeZoneID: "America/New_York", place: "New York, NY, United States"),
-            Coworker(name: "Tom", timeZoneID: "Europe/London", place: "London, England"),
-            Coworker(name: "Priya", timeZoneID: "Asia/Kolkata", place: "Bengaluru, India"),
-            Coworker(name: "Kenji", timeZoneID: "Asia/Tokyo", place: "Tokyo, Japan"),
+        store.people = [
+            Person(name: "Maya", timeZoneID: "America/New_York", place: "New York, NY, United States"),
+            Person(name: "Tom", timeZoneID: "Europe/London", place: "London, England"),
+            Person(name: "Priya", timeZoneID: "Asia/Kolkata", place: "Bengaluru, India"),
+            Person(name: "Kenji", timeZoneID: "Asia/Tokyo", place: "Tokyo, Japan"),
         ]
 
         func shot(_ name: String) {
@@ -56,6 +56,8 @@ struct Screenshots {
         store.mode = .centered
         shot("panel")
 
+        // Fewer rows here so the add screenshot isn't too tall.
+        store.people.removeAll { ["Tom", "Priya"].contains($0.name) }
         ui.adding = true
         ui.newName = "Sam"
         ui.search.onPick?(PickedPlace(label: "Lisbon, Portugal", timeZoneID: "Europe/Lisbon"))

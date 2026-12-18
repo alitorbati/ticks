@@ -132,5 +132,5 @@ function team(svg, layout, shift = 0) {
     buttons.forEach(b => b.setAttribute('aria-checked', b.dataset.mode === mode));
   };
   buttons.forEach(b => b.addEventListener('click', () => select(b.dataset.mode)));
-  select('centered');
+  select('allDays');
 })();

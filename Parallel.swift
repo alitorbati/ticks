@@ -2,7 +2,7 @@ import SwiftUI
 import MapKit
 import Combine
 
-struct Coworker: Identifiable, Codable, Hashable {
+struct Person: Identifiable, Codable, Hashable {
     var id = UUID()
     var name: String
     var timeZoneID: String
@@ -16,6 +16,7 @@ final class UIState: ObservableObject {
     @Published var adding = false
     @Published var newName = ""
     @Published var editing = false
+    @Published var confirmingQuit = false
     @Published var previewOffset: TimeInterval = 0
     @Published var dragging = false
     @Published var picked: PickedPlace? = nil
@@ -188,18 +189,18 @@ final class CitySearch: NSObject, ObservableObject, MKLocalSearchCompleterDelega
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var coworkers: [Coworker] = [] { didSet { save() } }
+    @Published var people: [Person] = [] { didSet { save() } }
     @Published var mode: StripMode = Store.loadMode() {
         didSet { UserDefaults.standard.set(mode.rawValue, forKey: "stripMode") }
     }
     @Published var now = Date()
-    private let key = "coworkers"
+    private let key = "people"
     private var timer: Timer?
 
     init() {
         if let data = UserDefaults.standard.data(forKey: key),
-           let list = try? JSONDecoder().decode([Coworker].self, from: data) {
-            coworkers = list
+           let list = try? JSONDecoder().decode([Person].self, from: data) {
+            people = list
         }
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.now = Date() }
@@ -217,14 +218,14 @@ final class Store: ObservableObject {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(coworkers) {
+        if let data = try? JSONEncoder().encode(people) {
             UserDefaults.standard.set(data, forKey: key)
         }
     }
 
-    /// Coworkers grouped by time zone, sorted by UTC offset.
-    var sorted: [Coworker] {
-        coworkers.sorted {
+    /// People grouped by time zone, sorted by UTC offset.
+    var sorted: [Person] {
+        people.sorted {
             let a = $0.timeZone.secondsFromGMT(for: now), b = $1.timeZone.secondsFromGMT(for: now)
             return a == b ? $0.name < $1.name : a < b
         }
@@ -367,14 +368,14 @@ struct ContentView: View {
                         place: shortPlace(c.place, c.timeZoneID),
                         tz: c.timeZone,
                         detail: detail(for: c.timeZone),
-                        onDelete: { store.coworkers.removeAll { $0.id == c.id } })
+                        onDelete: { store.people.removeAll { $0.id == c.id } })
                         .help(c.place ?? c.timeZoneID)
                 }
             }
             .padding(.vertical, 4)
 
-            if store.coworkers.isEmpty && !adding {
-                Text("No coworkers yet. Click + to add one.")
+            if store.people.isEmpty && !adding {
+                Text("No one here yet. Add someone from the \(Image(systemName: "gearshape")) menu.")
                     .foregroundStyle(.secondary)
             }
 
@@ -396,54 +397,71 @@ struct ContentView: View {
                         noCity: tz == nil)
                         .padding(.vertical, 6)
                 }
-                HStack {
-                    Button("Cancel") { ui.reset(); clearFocus() }
-                    Spacer()
-                    Button("Add") {
-                        guard let p = ui.picked else { return }
-                        let name = newName.trimmingCharacters(in: .whitespaces)
-                        store.coworkers.append(Coworker(name: name, timeZoneID: p.timeZoneID, place: p.label))
-                        ui.reset()
-                        clearFocus()
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty || ui.picked == nil)
-                }
             }
 
             Divider()
-            HStack {
-                Menu {
-                    Picker("Layout", selection: $store.mode) {
-                        ForEach(StripMode.allCases, id: \.self) { m in
-                            Text(m.name).tag(m)
+            // Footer: settings menu on the left, the app name centered, and on the right
+            // the action for the current mode: Cancel/Quit while confirming a quit, Cancel/Add
+            // while adding, Done while editing, otherwise the quit button.
+            ZStack {
+                Text("Parallel").bold()
+                HStack {
+                    Menu {
+                        Button("Add") { ui.reset(); adding = true; editing = false }
+                            .disabled(adding)
+                        Toggle("Edit", isOn: $ui.editing)
+                            .disabled(store.people.isEmpty)
+                        Divider()
+                        Picker("Layout", selection: $store.mode) {
+                            ForEach(StripMode.allCases, id: \.self) { m in
+                                Text(m.name).tag(m)
+                            }
                         }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    } label: {
+                        Image(systemName: "gearshape")
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                } label: {
-                    Image(systemName: "chevron.down")
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Settings")
+                    Spacer()
+                    if ui.confirmingQuit {
+                        Group {
+                            Button("Cancel") { ui.confirmingQuit = false }
+                                .keyboardShortcut(.cancelAction)
+                            Button("Quit") { NSApp.terminate(nil) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } else if adding {
+                        Group {
+                            Button("Cancel") { ui.reset(); clearFocus() }
+                                .keyboardShortcut(.cancelAction)
+                            Button("Add") { addPerson() }
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty || ui.picked == nil)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } else if editing {
+                        Button("Done") { editing = false }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    } else {
+                        Button { ui.confirmingQuit = true } label: { Image(systemName: "power") }
+                            .help("Quit Parallel")
+                    }
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Layout: \(store.mode.name)")
-                Button { ui.reset(); adding = true; editing = false } label: { Image(systemName: "plus") }
-                    .help("Add coworker")
-                    .disabled(adding)
-                Button { editing.toggle() } label: { Image(systemName: editing ? "checkmark" : "pencil") }
-                    .help(editing ? "Done editing" : "Edit coworkers")
-                    .disabled(store.coworkers.isEmpty)
-                Spacer()
-                Text("Ticks").bold()
-                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
-                    .help("Quit Ticks")
             }
+            .frame(height: 22)   // both footer states are the same height, so the panel doesn't jump
             .buttonStyle(.borderless)
         }
         .padding(14)
         .frame(width: stripWidth + 28)
         .font(.system(size: 12))
+        .onDisappear { ui.confirmingQuit = false }
         // Clicking empty space (or plain text) clears keyboard focus and its ring.
         .background(Color.clear.contentShape(Rectangle()).onTapGesture { clearFocus() })
     }
@@ -456,6 +474,15 @@ struct ContentView: View {
     }
 
     var previewing: Bool { ui.dragging || ui.previewOffset != 0 }
+
+    func addPerson() {
+        guard let p = ui.picked else { return }
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        store.people.append(Person(name: name, timeZoneID: p.timeZoneID, place: p.label))
+        ui.reset()
+        clearFocus()
+    }
 
     func clearFocus() {
         NSApp.keyWindow?.makeFirstResponder(nil)
@@ -640,7 +667,7 @@ struct CityPicker: View {
 }
 
 @main
-struct TicksApp: App {
+struct ParallelApp: App {
     @StateObject private var store = Store()
     @StateObject private var ui = UIState()
     var body: some Scene {
