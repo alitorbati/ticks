@@ -1,8 +1,9 @@
 #!/bin/zsh
 # Builds Ticks.app (Apple Silicon + Intel) next to this script.
 #
-# Signing: uses the first "Developer ID Application" identity in your Keychain, or
-# SIGN_IDENTITY if set. Without one, the app is signed ad hoc (fine for local use).
+# Signing: local builds are signed ad hoc, which needs no Keychain access (no password
+# prompts). Set RELEASE=1 (release.sh does) to sign with the Developer ID instead:
+# SIGN_IDENTITY if set, otherwise the first "Developer ID Application" identity found.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -36,14 +37,18 @@ cat > $APP/Contents/Info.plist <<PLIST
 </dict></plist>
 PLIST
 
-IDENTITY=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | grep -m1 -o '"Developer ID Application: [^"]*"' | tr -d '"' || true)}
+IDENTITY=""
+if [[ "${RELEASE:-0}" == 1 ]]; then
+  IDENTITY=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | grep -m1 -o '"Developer ID Application: [^"]*"' | tr -d '"' || true)}
+  [[ -n "$IDENTITY" ]] || { echo "RELEASE=1 but no Developer ID Application identity found." >&2; exit 1; }
+fi
 if [[ -n "$IDENTITY" ]]; then
   # Hardened runtime and a secure timestamp are required for notarization.
   codesign --force --options runtime --timestamp --sign "$IDENTITY" $APP
   echo "Signed with: $IDENTITY"
 else
   codesign --force --options runtime --sign - $APP
-  echo "No Developer ID found: signed ad hoc (local use only)"
+  echo "Signed ad hoc (local build)"
 fi
 codesign --verify --strict $APP
 echo "Built $PWD/$APP (version $VERSION, $(lipo -archs $APP/Contents/MacOS/Ticks))"

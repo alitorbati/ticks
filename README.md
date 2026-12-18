@@ -24,13 +24,15 @@ Requires macOS 14+ and the Xcode Command Line Tools (full Xcode not needed).
 open Ticks.app
 ```
 
-`build.sh` makes a universal (Apple Silicon + Intel) app. It signs with your Developer ID if one is in your Keychain, otherwise ad hoc.
+`build.sh` makes a universal (Apple Silicon + Intel) app, signed ad hoc for local use. `release.sh` builds with `RELEASE=1`, which signs with your Developer ID.
 
 ## Release
 
 1. Bump `VERSION`.
 2. Run `./release.sh`. It builds, signs, notarizes with Apple, zips the app, and updates the cask in `../homebrew-tap`.
 3. Run the publish commands it prints (tag, GitHub release, push the tap).
+
+More detail (prerequisites, checks, toolchain notes) is in [CLAUDE.md](CLAUDE.md).
 
 Notarization needs credentials stored once with:
 

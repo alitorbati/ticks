@@ -20,7 +20,7 @@ if ! security find-identity -v -p codesigning | grep -q "Developer ID Applicatio
   exit 1
 fi
 
-./build.sh
+RELEASE=1 ./build.sh
 rm -rf dist && mkdir dist
 
 echo "Submitting to Apple for notarization (usually a few minutes)..."
