@@ -52,6 +52,7 @@ Publishing is public and outward-facing: confirm with the user before step 4.
 - "Developer ID Application: Ali Torbati (6FMW46Y3ZB)" certificate and key in the login Keychain, plus Apple's "Developer ID Certification Authority" (G2) intermediate. Check with `security find-identity -v -p codesigning`.
 - `create-dmg` (`brew install create-dmg`). It arranges the disk image window by scripting Finder.
 - The Sparkle update key (see Auto-updates above).
+- Keychain access is set to Always Allow for `codesign` (Developer ID key) and Sparkle's `sign_update` (update key), so building and releasing don't ask for a password. macOS asks once more after a Sparkle upgrade (the tool moves to a new `vendor/` path) or on a new Mac; choose Always Allow again.
 - Notarization credentials in the Keychain profile `ticks-notary` (named before the rename; it's only a label). Check with `xcrun notarytool history --keychain-profile ticks-notary`.
 
 ## Repos

@@ -64,7 +64,9 @@ fi
 if [[ -n "$IDENTITY" ]]; then
   sign() { codesign --force --options runtime --timestamp --sign "$IDENTITY" "$@"; }
 else
-  sign() { codesign --force --options runtime --sign - "$@"; }
+  # No hardened runtime for ad hoc builds: its library validation would refuse to load
+  # the bundled Sparkle framework, since ad hoc signatures have no Team ID.
+  sign() { codesign --force --sign - "$@"; }
 fi
 FW=$APP/Contents/Frameworks/Sparkle.framework
 sign $FW/Versions/B/Autoupdate

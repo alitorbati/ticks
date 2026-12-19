@@ -19,6 +19,7 @@ struct Screenshots {
         let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "."
         let store = Store()
         let ui = UIState()
+        store.askOpenAtLogin = false   // the one-time login question isn't part of the product shots
         store.people = [
             Person(name: "Maya", timeZoneID: "America/New_York", place: "New York, NY, United States"),
             Person(name: "Tom", timeZoneID: "Europe/London", place: "London, England"),

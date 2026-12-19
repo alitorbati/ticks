@@ -2,6 +2,7 @@ import SwiftUI
 import MapKit
 import Combine
 import Sparkle
+import ServiceManagement
 
 struct Person: Identifiable, Codable, Hashable {
     var id = UUID()
@@ -195,6 +196,13 @@ final class Store: ObservableObject {
         didSet { UserDefaults.standard.set(mode.rawValue, forKey: "stripMode") }
     }
     @Published var now = Date()
+    /// Whether Parallel opens at login (a macOS login item). Refreshed when the panel
+    /// opens, since it can also be changed in System Settings.
+    @Published var openAtLogin = SMAppService.mainApp.status == .enabled
+    /// Asked once, the first time the panel opens.
+    @Published var askOpenAtLogin = !UserDefaults.standard.bool(forKey: "askedOpenAtLogin") {
+        didSet { UserDefaults.standard.set(!askOpenAtLogin, forKey: "askedOpenAtLogin") }
+    }
     private let key = "people"
     private var timer: Timer?
 
@@ -222,6 +230,15 @@ final class Store: ObservableObject {
         if let data = try? JSONEncoder().encode(people) {
             UserDefaults.standard.set(data, forKey: key)
         }
+    }
+
+    func setOpenAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            NSLog("Parallel: couldn't change login item: \(error)")
+        }
+        openAtLogin = SMAppService.mainApp.status == .enabled
     }
 
     /// People grouped by time zone, sorted by UTC offset.
@@ -375,6 +392,22 @@ struct ContentView: View {
             }
             .padding(.vertical, 4)
 
+            if store.askOpenAtLogin {
+                HStack {
+                    Text("Open Parallel at login?").foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    Group {
+                        Button("Not Now") { store.askOpenAtLogin = false }
+                        Button("Yes") {
+                            store.setOpenAtLogin(true)
+                            store.askOpenAtLogin = false
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
             if store.people.isEmpty && !adding {
                 Text("No one here yet. Add someone from the \(Image(systemName: "gearshape")) menu.")
                     .foregroundStyle(.secondary)
@@ -408,20 +441,28 @@ struct ContentView: View {
                 Text("Parallel").bold()
                 HStack {
                     Menu {
-                        Button("Add") { ui.reset(); adding = true; editing = false }
-                            .disabled(adding)
-                        Toggle("Edit", isOn: $ui.editing)
-                            .disabled(store.people.isEmpty)
-                        Divider()
-                        Picker("Layout", selection: $store.mode) {
+                        Section("People") {
+                            Button("Add") { ui.reset(); adding = true; editing = false }
+                                .disabled(adding)
+                            Toggle("Edit", isOn: $ui.editing)
+                                .disabled(store.people.isEmpty)
+                        }
+                        // Checkmark items rather than an inline Picker, which would add its
+                        // own divider under the section title.
+                        Section("Layout") {
                             ForEach(StripMode.allCases, id: \.self) { m in
-                                Text(m.name).tag(m)
+                                Toggle(m.name, isOn: Binding(
+                                    get: { store.mode == m },
+                                    set: { if $0 { store.mode = m } }))
                             }
                         }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
-                        Divider()
-                        Button("Check for Updates…") { Updates.controller.checkForUpdates(nil) }
+                        Section("Parallel") {
+                            Toggle("Open at Login", isOn: Binding(
+                                get: { store.openAtLogin },
+                                set: { store.setOpenAtLogin($0) }))
+                            Button("Check for Updates…") { Updates.controller.checkForUpdates(nil) }
+                            Button("About Parallel") { showAbout() }
+                        }
                     } label: {
                         Image(systemName: "gearshape")
                     }
@@ -429,6 +470,9 @@ struct ContentView: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .help("Settings")
+                    // Menus draw their icon in the main text color whatever style they're
+                    // given; fading it matches the gray of the borderless quit button.
+                    .opacity(0.6)
                     Spacer()
                     if ui.confirmingQuit {
                         Group {
@@ -465,6 +509,7 @@ struct ContentView: View {
         .frame(width: stripWidth + 28)
         .font(.system(size: 12))
         .onDisappear { ui.confirmingQuit = false }
+        .onAppear { store.openAtLogin = SMAppService.mainApp.status == .enabled }
         // Clicking empty space (or plain text) clears keyboard focus and its ring.
         .background(Color.clear.contentShape(Rectangle()).onTapGesture { clearFocus() })
     }
@@ -485,6 +530,20 @@ struct ContentView: View {
         store.people.append(Person(name: name, timeZoneID: p.timeZoneID, place: p.label))
         ui.reset()
         clearFocus()
+    }
+
+    /// The standard Mac About window (icon, name, version), plus a link to the website.
+    func showAbout() {
+        let site = "https://alitorbati.github.io/parallel"
+        let credits = NSMutableAttributedString(string: "alitorbati.github.io/parallel", attributes: [
+            .link: URL(string: site)!,
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+        ])
+        let center = NSMutableParagraphStyle()
+        center.alignment = .center
+        credits.addAttribute(.paragraphStyle, value: center, range: NSRange(location: 0, length: credits.length))
+        NSApp.activate(ignoringOtherApps: true)   // a menu bar app isn't frontmost on its own
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
 
     func clearFocus() {
