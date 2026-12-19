@@ -1,6 +1,7 @@
 import SwiftUI
 import MapKit
 import Combine
+import Sparkle
 
 struct Person: Identifiable, Codable, Hashable {
     var id = UUID()
@@ -419,6 +420,8 @@ struct ContentView: View {
                         }
                         .pickerStyle(.inline)
                         .labelsHidden()
+                        Divider()
+                        Button("Check for Updates…") { Updates.controller.checkForUpdates(nil) }
                     } label: {
                         Image(systemName: "gearshape")
                     }
@@ -666,10 +669,33 @@ struct CityPicker: View {
     }
 }
 
+/// Auto-updates via Sparkle. Settings are in Info.plist (see build.sh): it checks the
+/// feed about once a day, asks before installing, and its update window offers to
+/// install future updates automatically.
+@MainActor
+enum Updates {
+    static let delegate = UpdatesDelegate()
+    static let controller = SPUStandardUpdaterController(
+        startingUpdater: true, updaterDelegate: nil, userDriverDelegate: delegate)
+}
+
+final class UpdatesDelegate: NSObject, SPUStandardUserDriverDelegate {
+    // Parallel lives in the menu bar and is rarely the active app, so bring Sparkle's
+    // update window to the front when it appears.
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool,
+                                                   forUpdate update: SUAppcastItem,
+                                                   state: SPUUserUpdateState) {
+        if handleShowingUpdate { NSApp.activate(ignoringOtherApps: true) }
+    }
+}
+
 @main
 struct ParallelApp: App {
     @StateObject private var store = Store()
     @StateObject private var ui = UIState()
+    init() { _ = Updates.controller }   // start the updater at launch
     var body: some Scene {
         MenuBarExtra {
             ContentView().environmentObject(store).environmentObject(ui)

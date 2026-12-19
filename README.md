@@ -13,7 +13,9 @@ A small macOS menu bar app that shows the current time for you and the people yo
 brew install --cask alitorbati/tap/parallel
 ```
 
-To start it automatically, add Parallel under System Settings → General → Login Items.
+Or download `Parallel.dmg` from the [website](https://alitorbati.github.io/parallel) and drag Parallel to Applications.
+
+Parallel updates itself: it checks about once a day and asks before installing (or installs automatically if you choose). To start it at login, add it under System Settings → General → Login Items.
 
 ## Build
 
@@ -24,13 +26,13 @@ Requires macOS 14+ and the Xcode Command Line Tools (full Xcode not needed).
 open Parallel.app
 ```
 
-`build.sh` makes a universal (Apple Silicon + Intel) app, signed ad hoc for local use. `release.sh` builds with `RELEASE=1`, which signs with your Developer ID.
+`build.sh` makes a universal (Apple Silicon + Intel) app, signed ad hoc for local use. The first build downloads the [Sparkle](https://sparkle-project.org) update framework into `vendor/`. `release.sh` builds with `RELEASE=1`, which signs with your Developer ID.
 
 ## Release
 
 1. Bump `VERSION`.
-2. Run `./release.sh`. It builds, signs, notarizes with Apple, zips the app, and updates the cask in `../homebrew-tap`.
-3. Run the publish commands it prints (tag, GitHub release, push the tap).
+2. Run `./release.sh`. It builds, signs and notarizes the app and a disk image, adds the release to the update feed (`website/appcast.xml`), and updates the cask in `../homebrew-tap`.
+3. Run the publish commands it prints (tag, GitHub release, push the tap, then push the feed).
 
 More detail (prerequisites, checks, toolchain notes) is in [CLAUDE.md](CLAUDE.md).
 
